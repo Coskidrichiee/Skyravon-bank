@@ -2,18 +2,6 @@
 const mysql = require("mysql2/promise");
 require("dotenv").config();
 
-// Enable SSL only when an Aiven CA certificate is configured.
-const sslCa = process.env.DB_SSL_CA_BASE64
-    ? Buffer.from(process.env.DB_SSL_CA_BASE64, "base64").toString("utf8")
-    : process.env.DB_SSL_CA;
-
-const ssl = sslCa
-    ? {
-        ca: sslCa.replace(/\\n/g, "\n"),
-        rejectUnauthorized: true
-    }
-    : undefined;
-
 const pool = mysql.createPool({
     host: process.env.DB_HOST || "localhost",
     user: process.env.DB_USER || "root",
@@ -21,7 +9,13 @@ const pool = mysql.createPool({
     database: process.env.DB_NAME || "banking_app",
     port: Number(process.env.DB_PORT) || 3306,
 
-    ...(ssl ? { ssl } : {}),
+    ...(process.env.DB_HOST &&
+        !["localhost", "127.0.0.1", "::1"].includes(process.env.DB_HOST) && {
+            ssl: {
+                minVersion: "TLSv1.2",
+                rejectUnauthorized: true
+            }
+        }),
 
     waitForConnections: true,
     connectionLimit: 10,
@@ -29,25 +23,33 @@ const pool = mysql.createPool({
 });
 
 const testDatabaseConnection = async () => {
+    let connection;
+
     try {
-        const connection = await pool.getConnection();
+        connection = await pool.getConnection();
+
+        const [rows] = await connection.query(
+            "SELECT DATABASE() AS databaseName"
+        );
 
         console.log("==========================================");
         console.log("DATABASE CONNECTED");
-        console.log("Database:", process.env.DB_NAME);
+        console.log("Database:", rows[0].databaseName);
         console.log("Host:", process.env.DB_HOST);
         console.log("==========================================");
 
-        connection.release();
         return true;
 
     } catch (error) {
         console.error("==========================================");
         console.error("DATABASE CONNECTION ERROR");
+        console.error("Code:", error.code);
         console.error("Message:", error.message);
-        console.error("==========================================");
 
         throw error;
+
+    } finally {
+        if (connection) connection.release();
     }
 };
 
